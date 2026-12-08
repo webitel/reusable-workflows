@@ -56,8 +56,9 @@ jobs:
         run: npm ci --install-links --install-strategy shallow
 
       # Report-only: coverage never changes the pass/fail of this job.
-      # CLI flags override the repo's own `coverage` config, so repos need no changes.
-      # `include` makes untested files count as 0% (Vitest 4 only reports files that tests import otherwise).
+      # What counts as covered (`coverage.include` / `exclude`) comes from the repo's own vitest config:
+      # without `include`, Vitest 4 only reports files that tests import, so untested files are invisible.
+      # CLI flags below only choose the output format/location the report steps rely on.
       - name: Run unit tests
         run: >
           npm run test:unit:ci --
@@ -65,10 +66,6 @@ jobs:
           --coverage.reporter=json-summary
           --coverage.reporter=json
           --coverage.reportsDirectory=coverage
-          --coverage.include='src/**/*.{js,ts,vue}'
-          --coverage.exclude='**/*.d.ts'
-          --coverage.exclude='**/*.{test,spec,config}.*'
-          --coverage.exclude='**/{__tests__,tests,test,e2e,gen,gen-wire,locale}/**'
 
       - name: Coverage report
         if: always() && github.event_name == 'pull_request' && hashFiles('coverage/coverage-summary.json') != ''
