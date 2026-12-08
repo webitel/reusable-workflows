@@ -44,6 +44,11 @@ jobs:
     name: Unit testing
     if: contains(fromJSON(inputs.changes), 'node') || contains(fromJSON(inputs.changes), 'dependencies')
     runs-on: [ arc-frontend-runner-set ]
+    permissions:
+      contents: read
+      actions: read # find the base-branch coverage baseline artifact
+      pull-requests: write # sticky coverage comment on the PR
+
     continue-on-error: true
     steps:
       - name: Checkout repository
@@ -52,8 +57,84 @@ jobs:
       - name: Install dependencies
         run: npm ci --install-links --install-strategy shallow
 
+      # Report-only: collection never changes the pass/fail of this job.
+      # CLI flags override the repo's own `coverage` config, so repos need no changes.
+      # `include` makes untested files count as 0% (Vitest 4 only reports files that tests import otherwise).
       - name: Run unit tests
-        run: npm run test:unit:ci
+        run: >
+          npm run test:unit:ci --
+          --coverage.reportOnFailure=true
+          --coverage.reporter=json-summary
+          --coverage.reporter=json
+          --coverage.reporter=lcov
+          --coverage.reportsDirectory=coverage
+          --coverage.include='src/**/*.{js,ts,vue}'
+          --coverage.exclude='**/*.d.ts'
+          --coverage.exclude='**/*.{test,spec}.*'
+          --coverage.exclude='**/__tests__/**'
+          --coverage.exclude='**/tests/**'
+          --coverage.exclude='**/test/**'
+          --coverage.exclude='**/e2e/**'
+          --coverage.exclude='**/gen/**'
+          --coverage.exclude='**/gen-wire/**'
+          --coverage.exclude='**/locale/**'
+          --coverage.exclude='**/*.config.*'
+
+      - name: Find base branch coverage
+        id: baseline
+        if: always() && github.event_name == 'pull_request' && hashFiles('coverage/coverage-summary.json') != ''
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const base = context.payload.pull_request.base.ref;
+            const { data } = await github.rest.actions.listArtifactsForRepo({
+              ...context.repo,
+              name: 'coverage-summary',
+              per_page: 50,
+            });
+            const hit = data.artifacts.find((a) => !a.expired && a.workflow_run?.head_branch === base);
+            core.setOutput('run-id', hit ? String(hit.workflow_run.id) : '');
+            core.info(hit ? `baseline from ${base}: run ${hit.workflow_run.id}` : `no coverage baseline for ${base} yet`);
+
+      - name: Download base branch coverage
+        id: baseline-download
+        if: always() && steps.baseline.outputs.run-id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-summary
+          path: baseline
+          run-id: ${{ steps.baseline.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Coverage report
+        if: always() && github.event_name == 'pull_request' && hashFiles('coverage/coverage-summary.json') != ''
+        continue-on-error: true # read-only token on fork PRs cannot comment
+        uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 # v2.13.2
+        with:
+          json-summary-path: coverage/coverage-summary.json
+          json-final-path: coverage/coverage-final.json
+          json-summary-compare-path: ${{ steps.baseline-download.outcome == 'success' && 'baseline/coverage-summary.json' || '' }}
+
+      # Baseline for later PRs: only runs on the branch itself (push), keyed by head_branch above.
+      - name: Save coverage baseline
+        if: always() && github.event_name != 'pull_request' && hashFiles('coverage/coverage-summary.json') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-summary
+          path: coverage/coverage-summary.json
+          retention-days: 30
+
+      - name: Upload coverage report
+        if: always() && hashFiles('coverage/coverage-summary.json') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
 
   audit:
     name: Vulnerabilities
