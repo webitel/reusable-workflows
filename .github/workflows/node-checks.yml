@@ -93,9 +93,25 @@ jobs:
               name: 'coverage-summary',
               per_page: 50,
             });
-            const hit = data.artifacts.find((a) => !a.expired && a.workflow_run?.head_branch === base);
-            core.setOutput('run-id', hit ? String(hit.workflow_run.id) : '');
-            core.info(hit ? `baseline from ${base}: run ${hit.workflow_run.id}` : `no coverage baseline for ${base} yet`);
+            // Only trust baselines produced by a push run in this very repository:
+            // a fork PR whose head branch is also called `base` must not be able to plant one.
+            const candidates = data.artifacts.filter((a) =>
+              !a.expired
+              && a.workflow_run?.head_branch === base
+              && a.workflow_run?.head_repository_id === context.payload.repository.id);
+            let runId = '';
+            for (const a of candidates) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({
+                ...context.repo,
+                run_id: a.workflow_run.id,
+              });
+              if (run.event === 'push' && run.head_repository?.id === context.payload.repository.id) {
+                runId = String(run.id);
+                break;
+              }
+            }
+            core.setOutput('run-id', runId);
+            core.info(runId ? `baseline from ${base}: run ${runId}` : `no trusted coverage baseline for ${base} yet`);
 
       - name: Download base branch coverage
         id: baseline-download
