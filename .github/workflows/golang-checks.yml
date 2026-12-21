@@ -80,7 +80,7 @@ jobs:
           name: generated-code
 
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - name: Run govulncheck and save to file
         run: |
@@ -108,7 +108,7 @@ jobs:
 
     continue-on-error: true
     env:
-      GOSEC_VERSION: v2.29.0
+      GOSEC_VERSION: v2.30.0
       CODEQL_ACTION_ANALYSIS_KEY: .github/workflows/workflow.yml:gosec
 
     steps:
@@ -157,7 +157,7 @@ jobs:
           name: generated-code
 
       - name: Run all tests
-        run: go test -short -v ./... | go run github.com/jstemmer/go-junit-report@latest -set-exit-code > report.xml
+        run: go test -short -v ./... | go run github.com/jstemmer/go-junit-report/v2@v2.1.0 -set-exit-code > report.xml
 
       - name: Test Summary
         if: always()
