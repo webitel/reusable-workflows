@@ -41,23 +41,6 @@ updates:
         update-types: [minor, patch]
         patterns: ["*"]
 
-  - package-ecosystem: gomod
-    directory: /actions/backport
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: fix(deps)
-    groups:
-      go-security:
-        applies-to: security-updates
-        patterns: ["*"]
-      go-minor-patch:
-        applies-to: version-updates
-        update-types: [minor, patch]
-        patterns: ["*"]
-
   - package-ecosystem: github-actions
     directories:
       - /
@@ -70,7 +53,7 @@ updates:
       prefix: chore(deps)
     ignore:
       # Internal actions are versioned with per-action tag prefixes
-      # (nfpm-build-v2, backport-v1.0.2, ...) and bumped manually.
+      # (nfpm-build-v2, file-sync-v3, ...) and bumped manually.
       - dependency-name: webitel/reusable-workflows*
     groups:
       github-actions:

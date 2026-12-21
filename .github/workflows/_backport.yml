@@ -52,42 +52,69 @@ jobs:
         run:
           jq -r 'to_entries[] | select(.value | type != "object") | "\(.key)=\(.value)"' "$PR_INFO_FILE" >> "$GITHUB_OUTPUT"
 
-      - name: Print PR info
+      - name: Resolve backport targets
+        id: targets
         env:
           PR_ACTION: ${{ steps.pr-info.outputs.action }}
           PR_LABEL: ${{ steps.pr-info.outputs.label }}
           PR_NUMBER: ${{ steps.pr-info.outputs.pr_number }}
 
         run: |
-          echo "PR action: $PR_ACTION"
-          echo "PR label: $PR_LABEL"
-          echo "PR number: $PR_NUMBER"
+          echo "PR #$PR_NUMBER, action: $PR_ACTION, label: $PR_LABEL"
+          if [ "$PR_ACTION" != labeled ]; then
+            echo 'label-pattern=^backport ([^ ]+)$' >> "$GITHUB_OUTPUT"
+          elif [[ "$PR_LABEL" == "backport "* ]]; then
+            echo "branches=${PR_LABEL#backport }" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout
+        if: steps.targets.outputs.skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-          fetch-tags: false
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
 
       - name: Configure git user
+        if: steps.targets.outputs.skip != 'true'
+        env:
+          GIT_USER_NAME: ${{ steps.app-token.outputs.user-name }}
+          GIT_USER_EMAIL: ${{ steps.app-token.outputs.user-email }}
+
         run: |
-          git config --global user.name '${{ steps.app-token.outputs.user-name }}'
-          git config --global user.email '${{ steps.app-token.outputs.user-email }}'
-          git config --local --add --bool push.autoSetupRemote true
+          git config --global user.name "$GIT_USER_NAME"
+          git config --global user.email "$GIT_USER_EMAIL"
 
       - name: Run backport
-        uses: webitel/reusable-workflows/actions/backport@backport-v1.0.4
+        id: backport
+        if: steps.targets.outputs.skip != 'true'
+        uses: korthout/backport-action@9dce6d167545b056008566103faa694b173d3b3f # v5.1.0
         with:
-          token: ${{ steps.app-token.outputs.token }}
+          github_token: ${{ steps.app-token.outputs.token }}
+          source_pr_number: ${{ steps.pr-info.outputs.pr_number }}
+          label_pattern: ${{ steps.targets.outputs.label-pattern }}
+          target_branches: ${{ steps.targets.outputs.branches }}
+          pull_title: ${pull_title}
+          pull_description: |-
+            Бекпорт #${pull_number} у `${target_branch}`.
 
-          # If triggered by being labelled, only backport that label.
-          # Otherwise, the action will backport all labels.
-          pr-label: ${{ steps.pr-info.outputs.action == 'labeled' && steps.pr-info.outputs.label || '' }}
-          pr-number: ${{ steps.pr-info.outputs.pr_number }}
-          repo-owner: ${{ github.repository_owner }}
-          repo-name: ${{ github.event.repository.name }}
-          labels-to-add: "backport"
-          binary-release-tag: "v1.0.4"
+            ${pull_description}
+          add_labels: backport
+          copy_labels_pattern: ^(?!.*backport)
+          add_author_as_assignee: true
+          merge_commits: skip
+          comment_style: summary
+          git_committer_name: ${{ steps.app-token.outputs.user-name }}
+          git_committer_email: ${{ steps.app-token.outputs.user-email }}
+          experimental: '{"conflict_resolution": "draft_commit_conflicts"}'
+
+      - name: Fail on unsuccessful backports
+        if: steps.backport.outputs.was_successful == 'false'
+        env:
+          RESULTS: ${{ steps.backport.outputs.was_successful_by_target }}
+
+        run: |
+          echo "::error::Backport failed: $RESULTS"
+          exit 1
