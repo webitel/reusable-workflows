@@ -8,6 +8,7 @@ name: Cleanup artifacts
 #   - On preserved branches (default branch + release branches matching ^v\d+\.\d+$),
 #     keeps the latest `keep-latest` runs per (workflow_id, branch); deletes older.
 #   - On all other branches (PR/feature), deletes every non-expired artifact.
+#   - Leaves runs that are still in progress alone.
 
 on:
   workflow_call:
@@ -77,6 +78,7 @@ jobs:
                   workflow_id: r.workflow_id,
                   branch: r.head_branch ?? '',
                   created_at: r.created_at,
+                  status: r.status,
                 });
               }
             }
@@ -123,7 +125,13 @@ jobs:
             // Iterate runs in window; fetch each run's artifacts.
             let totalArtifacts = 0;
             const candidates = [];
+            let runningRuns = 0;
             for (const run of plan.runs) {
+              // Later jobs of a run still in progress download the artifacts of its earlier jobs.
+              if (run.status !== 'completed') {
+                runningRuns++;
+                continue;
+              }
               const isKeptRun = keepSet.has(run.id);
               for await (const page of github.paginate.iterator(
                 github.rest.actions.listWorkflowRunArtifacts,
@@ -148,7 +156,7 @@ jobs:
               }
             }
 
-            core.info(`Artifacts: ${totalArtifacts}, candidates: ${candidates.length}`);
+            core.info(`Artifacts: ${totalArtifacts}, candidates: ${candidates.length}, runs still in progress (skipped): ${runningRuns}`);
             plan.stats.artifacts = totalArtifacts;
             plan.candidates = candidates;
             fs.writeFileSync(process.env.PLAN_FILE, JSON.stringify(plan));
